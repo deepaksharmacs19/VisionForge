@@ -32,14 +32,47 @@ class YoloDetector:
         cv2, np = self.cv2, self.np
         width, height = image.size
         rgb = np.asarray(image.convert("RGB"))
-        blob = cv2.dnn.blobFromImage(rgb, 1 / 255.0, (size, size), swapRB=True, crop=False)
+        blob = cv2.dnn.blobFromImage(rgb, 1 / 255.0, (size, size), swapRB=False, crop=False)
         self.net.setInput(blob)
         results: list[Detection] = []
         for output in self.net.forward(self.output_layers):
+            output = np.asarray(output)
+
+            if output.ndim == 3 and output.shape[0] == 1:
+                output = output[0]
+
+            expected_columns = 5 + len(self.labels)
+
+            if not self.labels:
+                raise ValueError("Model labels must not be empty")
+
+            if output.ndim != 2 or output.shape[1] != expected_columns:
+                raise ValueError(
+                    f"Unexpected YOLO output shape: {output.shape}; "
+                    f"expected (N, {expected_columns})"
+                )
+
             for row in output:
-                class_id = int(np.argmax(row[5:]))
-                score = float(row[4] * row[5 + class_id])
-                if score < confidence or class_id >= len(self.labels):
+                if not np.isfinite(row).all():
+                    raise ValueError("Non-finite YOLO output")
+
+                if not 0 <= row[4] <= 1:
+                    raise ValueError("Invalid objectness score")
+
+                class_scores = row[5:]
+
+                if np.any(class_scores < 0) or np.any(class_scores > 1):
+                    raise ValueError("Invalid YOLO class scores")
+
+                if row[2] <= 0 or row[3] <= 0:
+                    continue
+
+                class_id = int(np.argmax(class_scores))
+
+                # OpenCV Region scores already include objectness.
+                score = float(class_scores[class_id])
+
+                if score < confidence:
                     continue
                 center_x, center_y, box_w, box_h = (row[:4] * np.array([width, height, width, height])).tolist()
                 raw = (round(center_x - box_w / 2), round(center_y - box_h / 2), round(box_w), round(box_h))
