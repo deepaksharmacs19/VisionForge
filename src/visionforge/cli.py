@@ -24,6 +24,12 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("image", type=Path)
     a.add_argument("--output", type=Path, required=True, help="Annotated PNG/JPEG output path")
     a.add_argument("--detections", type=Path, help="JSON predictions; runs offline without YOLO")
+    a.add_argument(
+        "--preprocessing",
+        choices=("stretch", "letterbox"),
+        default="stretch",
+        help="Image preprocessing strategy for YOLO inference",
+    )
     a.add_argument("--model-dir", type=Path, default=Path("models"))
     a.add_argument("--confidence", type=float, default=0.5)
     a.add_argument("--nms", type=float, default=0.4)
@@ -36,6 +42,12 @@ def parser() -> argparse.ArgumentParser:
     batch.add_argument("input_dir", type=Path)
     batch.add_argument("--output-dir", type=Path, required=True)
     batch.add_argument("--detections-dir", type=Path, help="Per-image JSON named after each image stem; offline")
+    batch.add_argument(
+        "--preprocessing",
+        choices=("stretch", "letterbox"),
+        default="stretch",
+        help="Image preprocessing strategy for YOLO inference",
+    )
     batch.add_argument("--model-dir", type=Path, default=Path("models"))
     batch.add_argument("--confidence", type=float, default=.5)
     batch.add_argument("--nms", type=float, default=.4)
@@ -55,6 +67,12 @@ def parser() -> argparse.ArgumentParser:
     expectation.add_argument("--truth", type=Path, help="Manually labeled JSON boxes for IoU scoring")
     expectation.add_argument("--expect-label", action="append", help="Required object name; repeat for each label")
     check.add_argument("--detections", type=Path, help="Use saved predictions instead of running YOLO")
+    check.add_argument(
+        "--preprocessing",
+        choices=("stretch", "letterbox"),
+        default="stretch",
+        help="Image preprocessing strategy for YOLO inference",
+    )
     check.add_argument("--model-dir", type=Path, default=Path("models"))
     check.add_argument("--output", type=Path, help="Annotated image (default: output/<name>_checked.png)")
     check.add_argument("--min-f1", type=float, default=.8, help="Required F1 for --truth (default: 0.8)")
@@ -68,7 +86,12 @@ def _detector(args: argparse.Namespace):
     from .detector import YoloDetector
 
     root = args.model_dir
-    return YoloDetector(str(root / "yolov3.cfg"), str(root / "yolov3.weights"), str(root / "coco.names"))
+    return YoloDetector(
+        str(root / "yolov3.cfg"),
+        str(root / "yolov3.weights"),
+        str(root / "coco.names"),
+        preprocessing=args.preprocessing,
+    )
 
 
 def run(args: argparse.Namespace) -> int:
