@@ -10,6 +10,15 @@ from PIL import UnidentifiedImageError
 from .batch import process_batch
 from .dataset import evaluate_dataset, load_dataset
 from .evaluation import evaluate
+from .map_evaluation import (
+    evaluate_map,
+    DEFAULT_IOU_THRESHOLDS,
+)
+from .map_reports import (
+    write_map_json,
+    write_map_csv,
+    validate_report_paths,
+)
 from .model_files import download_model
 from .processing import process_image
 from .reports import write_csv, write_json
@@ -46,6 +55,40 @@ def parser() -> argparse.ArgumentParser:
     dataset.add_argument("--iou", type=float, default=.5)
     dataset.add_argument("--json-out", type=Path)
     dataset.add_argument("--csv-out", type=Path)
+    advanced = sub.add_parser(
+        "eval-map",
+        help="Evaluate multi-threshold average precision and mAP",
+    )
+    advanced.add_argument(
+        "--predictions",
+        type=Path,
+        required=True,
+    )
+    advanced.add_argument(
+        "--truth",
+        type=Path,
+        required=True,
+    )
+    advanced.add_argument(
+        "--iou-thresholds",
+        type=float,
+        nargs="+",
+        default=DEFAULT_IOU_THRESHOLDS,
+        help="IoU thresholds (default: 0.50 through 0.95)",
+    )
+    advanced.add_argument(
+        "--curves",
+        action="store_true",
+        help="Include precision-recall curves",
+    )
+    advanced.add_argument(
+        "--json-out",
+        type=Path,
+    )
+    advanced.add_argument(
+        "--csv-out",
+        type=Path,
+    )
     validate = sub.add_parser("validate", help="Check annotation boxes against image bounds")
     validate.add_argument("image", type=Path)
     validate.add_argument("--detections", type=Path, required=True)
@@ -78,6 +121,34 @@ def run(args: argparse.Namespace) -> int:
     if args.command == "eval":
         print(json.dumps(evaluate(load_detections(str(args.predictions)), load_detections(str(args.truth)), args.iou), indent=2))
         return 0
+    if args.command == "eval-map":
+
+        validate_report_paths(
+            (args.predictions, args.truth),
+            (args.json_out, args.csv_out),
+        )
+
+        report = evaluate_map(
+            load_dataset(args.predictions),
+            load_dataset(args.truth),
+            thresholds=args.iou_thresholds,
+            include_curves=args.curves,
+        )
+
+        if args.json_out:
+            write_map_json(report, args.json_out)
+
+        if args.csv_out:
+            write_map_csv(report, args.csv_out)
+
+        print(json.dumps(
+            report,
+            indent=2,
+            allow_nan=False,
+        ))
+
+        return 0
+
     if args.command == "eval-dataset":
         report = evaluate_dataset(load_dataset(args.predictions), load_dataset(args.truth), args.iou)
         if args.json_out:
