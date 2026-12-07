@@ -8,6 +8,11 @@ from pathlib import Path
 from PIL import UnidentifiedImageError
 
 from .batch import process_batch
+from .resumable import process_resumable_batch
+from .checkpoints import (
+    file_fingerprint,
+    configuration_fingerprint,
+)
 from .dataset import evaluate_dataset, load_dataset
 from .evaluation import evaluate
 from .model_files import download_model
@@ -40,6 +45,16 @@ def parser() -> argparse.ArgumentParser:
     batch.add_argument("--confidence", type=float, default=.5)
     batch.add_argument("--nms", type=float, default=.4)
     batch.add_argument("--size", type=int, default=416)
+    batch.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume batch using verified persistent checkpoints",
+    )
+    batch.add_argument(
+        "--force-reprocess",
+        action="store_true",
+        help="Reprocess all images in resume mode",
+    )
     dataset = sub.add_parser("eval-dataset", help="Evaluate image-keyed prediction and truth JSON")
     dataset.add_argument("--predictions", type=Path, required=True)
     dataset.add_argument("--truth", type=Path, required=True)
@@ -69,6 +84,24 @@ def _detector(args: argparse.Namespace):
 
     root = args.model_dir
     return YoloDetector(str(root / "yolov3.cfg"), str(root / "yolov3.weights"), str(root / "coco.names"))
+
+
+def _model_identity(args):
+    import cv2
+    import numpy
+
+    return configuration_fingerprint({
+        "opencv": cv2.__version__,
+        "numpy": numpy.__version__,
+        "artifacts": {
+            name: file_fingerprint(args.model_dir / name)
+            for name in (
+                "yolov3.cfg",
+                "yolov3.weights",
+                "coco.names",
+            )
+        },
+    })
 
 
 def run(args: argparse.Namespace) -> int:
@@ -110,6 +143,40 @@ def run(args: argparse.Namespace) -> int:
         print(json.dumps(report, indent=2))
         return 0 if report["passed"] else 1
     if args.command == "batch":
+        if args.force_reprocess and not args.resume:
+            raise ValueError(
+                "--force-reprocess requires --resume"
+            )
+
+        if args.resume:
+            import sqlite3
+
+            try:
+                result = process_resumable_batch(
+                    args.input_dir,
+                    args.output_dir,
+                    detections_dir=args.detections_dir,
+                    detector_factory=(
+                        None if args.detections_dir is not None
+                        else lambda: _detector(args)
+                    ),
+                    model_identity=(
+                        None if args.detections_dir is not None
+                        else _model_identity(args)
+                    ),
+                    confidence=args.confidence,
+                    nms=args.nms,
+                    size=args.size,
+                    force=args.force_reprocess,
+                )
+
+            except (sqlite3.Error, ImportError) as exc:
+                raise RuntimeError(str(exc)) from exc
+
+            print(json.dumps(result, indent=2))
+
+            return 0 if result["failed"] == 0 else 1
+
         result = process_batch(args.input_dir, args.output_dir, detections_dir=args.detections_dir,
                                detector=None if args.detections_dir else _detector(args),
                                confidence=args.confidence, nms=args.nms, size=args.size)
