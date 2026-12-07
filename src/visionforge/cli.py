@@ -11,7 +11,8 @@ from .batch import process_batch
 from .dataset import evaluate_dataset, load_dataset
 from .evaluation import evaluate
 from .model_files import download_model
-from .processing import process_image
+from .processing import process_image, validate_output_paths
+from .transactions import recover_annotation
 from .reports import write_csv, write_json
 from .schema import load_detections
 from .validation import validate_annotations
@@ -61,6 +62,17 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--iou", type=float, default=.5)
     d = sub.add_parser("download-model", help="Download YOLOv3 files (large weights; online step)")
     d.add_argument("--model-dir", type=Path, default=Path("models"))
+    recovery = sub.add_parser(
+        "recover",
+        help="Recover an interrupted annotation transaction",
+    )
+    recovery.add_argument("output", type=Path)
+    recovery.add_argument(
+        "--rollback",
+        action="store_true",
+        help="Restore previous annotation outputs",
+    )
+
     return root
 
 
@@ -72,6 +84,19 @@ def _detector(args: argparse.Namespace):
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.command == "recover":
+        result = recover_annotation(
+            args.output,
+            rollback=args.rollback,
+        )
+
+        print(json.dumps({
+            "output": str(args.output),
+            "status": result,
+        }, indent=2))
+
+        return 0
+
     if args.command == "download-model":
         download_model(args.model_dir)
         return 0
@@ -94,6 +119,7 @@ def run(args: argparse.Namespace) -> int:
         if not 0 <= args.min_f1 <= 1:
             raise ValueError("--min-f1 must be between 0 and 1")
         output = args.output or (Path("output") / (args.image.stem + "_checked.png"))
+        validate_output_paths(output, args.truth)
         predictions = process_image(args.image, output, detections_path=args.detections,
                                     detector=None if args.detections else _detector(args))
         if args.truth:

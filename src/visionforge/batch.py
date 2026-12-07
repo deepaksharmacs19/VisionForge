@@ -27,6 +27,13 @@ def process_batch(input_dir: Path, output_dir: Path, *, detections_dir: Path | N
                   detector: Detector | None = None, confidence: float = 0.5,
                   nms: float = 0.4, size: int = 416) -> dict:
     images = discover_images(input_dir)
+
+    if any(image.stem.lower() == "manifest"
+           for image in images):
+        raise ValueError(
+            "Image stem 'manifest' is reserved "
+            "for the batch report"
+        )
     if input_dir.resolve() == output_dir.resolve():
         raise ValueError("input and output directories must differ")
     if (detections_dir is None) == (detector is None):
