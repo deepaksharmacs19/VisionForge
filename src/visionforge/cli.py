@@ -61,6 +61,16 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--iou", type=float, default=.5)
     d = sub.add_parser("download-model", help="Download YOLOv3 files (large weights; online step)")
     d.add_argument("--model-dir", type=Path, default=Path("models"))
+    d.add_argument(
+        "--sha256",
+        action="append",
+        default=[],
+        metavar="FILE=HASH",
+        help="Trusted SHA-256 checksum for a model artifact",
+    )
+    d.add_argument("--timeout", type=float, default=30)
+    d.add_argument("--attempts", type=int, default=3)
+
     return root
 
 
@@ -73,7 +83,25 @@ def _detector(args: argparse.Namespace):
 
 def run(args: argparse.Namespace) -> int:
     if args.command == "download-model":
-        download_model(args.model_dir)
+        checksums = {}
+
+        for entry in args.sha256:
+            filename, separator, checksum = entry.partition("=")
+
+            if not separator or not filename or not checksum:
+                raise ValueError("Use --sha256 FILE=HASH")
+
+            if filename in checksums:
+                raise ValueError(f"Duplicate checksum: {filename}")
+
+            checksums[filename] = checksum
+
+        download_model(
+            args.model_dir,
+            checksums=checksums,
+            timeout=args.timeout,
+            attempts=args.attempts,
+        )
         return 0
     if args.command == "eval":
         print(json.dumps(evaluate(load_detections(str(args.predictions)), load_detections(str(args.truth)), args.iou), indent=2))
