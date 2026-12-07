@@ -40,6 +40,18 @@ def parser() -> argparse.ArgumentParser:
     batch.add_argument("--confidence", type=float, default=.5)
     batch.add_argument("--nms", type=float, default=.4)
     batch.add_argument("--size", type=int, default=416)
+    batch.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Number of parallel annotation workers",
+    )
+    batch.add_argument(
+        "--max-in-flight",
+        type=int,
+        default=None,
+        help="Maximum number of outstanding annotation tasks",
+    )
     dataset = sub.add_parser("eval-dataset", help="Evaluate image-keyed prediction and truth JSON")
     dataset.add_argument("--predictions", type=Path, required=True)
     dataset.add_argument("--truth", type=Path, required=True)
@@ -110,9 +122,21 @@ def run(args: argparse.Namespace) -> int:
         print(json.dumps(report, indent=2))
         return 0 if report["passed"] else 1
     if args.command == "batch":
-        result = process_batch(args.input_dir, args.output_dir, detections_dir=args.detections_dir,
-                               detector=None if args.detections_dir else _detector(args),
-                               confidence=args.confidence, nms=args.nms, size=args.size)
+        result = process_batch(
+            args.input_dir,
+            args.output_dir,
+            detections_dir=args.detections_dir,
+            detector_factory=(
+                None
+                if args.detections_dir is not None
+                else lambda: _detector(args)
+            ),
+            confidence=args.confidence,
+            nms=args.nms,
+            size=args.size,
+            workers=args.workers,
+            max_in_flight=args.max_in_flight,
+        )
         print(json.dumps(result, indent=2))
         return 0 if result["failed"] == 0 else 1
     detections = process_image(args.image, args.output, detections_path=args.detections,
