@@ -14,7 +14,122 @@ from .model_files import download_model
 from .processing import process_image
 from .reports import write_csv, write_json
 from .schema import load_detections
+from .tiled_detector import (
+    TiledDetector,
+    TiledInferenceOptions,
+)
 from .validation import validate_annotations
+
+
+def add_tiled_arguments(command):
+    group = command.add_argument_group("Tiled inference")
+
+    group.add_argument(
+        "--tiled", action="store_true",
+        help="Enable overlapping tiled inference",
+    )
+
+    group.add_argument(
+        "--tile-width", type=int,
+        help="Tile width in pixels (default: 640)",
+    )
+
+    group.add_argument(
+        "--tile-height", type=int,
+        help="Tile height in pixels (default: 640)",
+    )
+
+    group.add_argument(
+        "--tile-overlap", type=float,
+        help="Fractional overlap (default: 0.25)",
+    )
+
+    group.add_argument(
+        "--inference-sizes", type=int, nargs="+",
+        help="Multiple network input resolutions",
+    )
+
+    group.add_argument(
+        "--include-full-image",
+        action="store_true",
+        default=None,
+        help="Include an additional full-image inference pass",
+    )
+
+    group.add_argument(
+        "--fusion-method",
+        choices=("nms", "wbf"),
+        help="Global detection fusion strategy (default: nms)",
+    )
+
+    group.add_argument(
+        "--fusion-iou", type=float,
+        help="Global fusion IoU threshold (default: 0.55)",
+    )
+
+    group.add_argument(
+        "--max-tiles", type=int,
+    )
+
+    group.add_argument(
+        "--max-inference-calls", type=int,
+    )
+
+    group.add_argument(
+        "--max-network-pixels", type=int,
+    )
+
+    group.add_argument(
+        "--max-candidates", type=int,
+    )
+
+    group.add_argument(
+        "--max-region-pixels", type=int,
+        help="Maximum pixels in an individual source region",
+    )
+
+
+def tiled_options(args):
+
+    arguments = {
+        "tile_width": args.tile_width,
+        "tile_height": args.tile_height,
+        "overlap": args.tile_overlap,
+        "inference_sizes": args.inference_sizes,
+        "include_full_image": args.include_full_image,
+        "fusion_method": args.fusion_method,
+        "fusion_threshold": args.fusion_iou,
+        "max_tiles": args.max_tiles,
+        "max_calls": args.max_inference_calls,
+        "max_network_pixels": args.max_network_pixels,
+        "max_candidates": args.max_candidates,
+        "max_region_pixels": args.max_region_pixels,
+    }
+
+    configured = {
+        key: value
+        for key, value in arguments.items()
+        if value is not None
+    }
+
+    if not args.tiled:
+
+        if configured:
+            raise ValueError(
+                "Tiled inference options require --tiled"
+            )
+
+        return None
+
+    if (
+        getattr(args, "detections", None) is not None
+        or getattr(args, "detections_dir", None) is not None
+    ):
+        raise ValueError(
+            "--tiled requires model inference, not offline detections"
+        )
+
+    return TiledInferenceOptions(**configured)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -61,6 +176,9 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--iou", type=float, default=.5)
     d = sub.add_parser("download-model", help="Download YOLOv3 files (large weights; online step)")
     d.add_argument("--model-dir", type=Path, default=Path("models"))
+    for command in (a, batch, check):
+        add_tiled_arguments(command)
+
     return root
 
 
@@ -68,10 +186,24 @@ def _detector(args: argparse.Namespace):
     from .detector import YoloDetector
 
     root = args.model_dir
-    return YoloDetector(str(root / "yolov3.cfg"), str(root / "yolov3.weights"), str(root / "coco.names"))
+    options = tiled_options(args)
+
+    detector = YoloDetector(
+        str(root / "yolov3.cfg"),
+        str(root / "yolov3.weights"),
+        str(root / "coco.names"),
+    )
+
+    if options is not None:
+        return TiledDetector(detector, options)
+
+    return detector
 
 
 def run(args: argparse.Namespace) -> int:
+
+    if args.command in ("annotate", "batch", "check-image"):
+        tiled_options(args)
     if args.command == "download-model":
         download_model(args.model_dir)
         return 0
